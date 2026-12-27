@@ -1,0 +1,90 @@
+version: "3.8"
+
+# ==============================================================================
+# ZERO-TRUST DARK NETWORK DEPLOYMENT SPECIFICATION ($0 Cost)
+#
+# Constraints Enforced:
+# 1. Zero exposed public host ports (all ports bound strictly to 127.0.0.1 loopback)
+# 2. Origin IP and physical POS/server geolocation completely hidden
+# 3. Internal isolated Docker bridge (internal: true) preventing unauthorized egress
+# 4. Ingress allowed ONLY via outbound-only Cloudflare Tunnel (cloudflared)
+# ==============================================================================
+
+networks:
+  # Fully isolated dark network with no direct internet gateway
+  dark_internal:
+    driver: bridge
+    internal: true
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.28.0.0/24
+
+  # Outbound-only egress network solely dedicated to the Cloudflare tunnel client
+  tunnel_egress:
+    driver: bridge
+
+services:
+  # ----------------------------------------------------------------------------
+  # Next.js Frontend & API Edge
+  # ----------------------------------------------------------------------------
+  web-app:
+    build:
+      context: ../../
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    networks:
+      - dark_internal
+    # Bound STRICTLY to 127.0.0.1 loopback; unseen by external LAN/Wi-Fi scanners
+    ports:
+      - "127.0.0.1:3000:3000"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # ----------------------------------------------------------------------------
+  # FastAPI Zero-Knowledge Ledger Gateway (Optional High-Throughput Microservice)
+  # ----------------------------------------------------------------------------
+  security-gateway:
+    build:
+      context: ../../
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    environment:
+      - ZK_LEDGER_DB=/app/data/zk_ledger.db
+    volumes:
+      - ledger-data:/app/data
+    networks:
+      - dark_internal
+    ports:
+      - "127.0.0.1:8000:8000"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # ----------------------------------------------------------------------------
+  # Outbound-Only Cloudflare Tunnel (cloudflared)
+  # Acts as a reverse tunnel with ZERO open inbound firewall ports.
+  # ----------------------------------------------------------------------------
+  cloudflared-tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared-config.yml:/etc/cloudflared/config.yml:ro
+      - ./credentials.json:/etc/cloudflared/credentials.json:ro
+    networks:
+      - dark_internal
+      - tunnel_egress
+    depends_on:
+      - web-app
+      - security-gateway
+
+volumes:
+  ledger-data:
+    driver: local

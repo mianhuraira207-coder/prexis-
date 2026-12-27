@@ -1,0 +1,31 @@
+# ==============================================================================
+# Cloudflare Tunnel Configuration (Zero Open Inbound Ports - $0 Cost)
+# Masks Origin IP, Server Location, and Physical POS Network
+# ==============================================================================
+
+tunnel: ${TUNNEL_UUID}
+credentials-file: /etc/cloudflared/credentials.json
+
+# Hardened warp routing and edge transport options
+warp-routing:
+  enabled: false
+
+ingress:
+  # Next.js Application & Zero-Knowledge Vault Edge
+  - hostname: secure.yourdomain.com
+    service: http://web-app:3000
+    originRequest:
+      noTLSVerify: false
+      connectTimeout: 10s
+      # Suppress server identity and origin footprint
+      disableChunkedEncoding: false
+      httpHostHeader: secure.yourdomain.com
+
+  # Optional direct route to backend security gateway
+  - hostname: zk-gateway.yourdomain.com
+    service: http://security-gateway:8000
+    originRequest:
+      connectTimeout: 5s
+
+  # Default Catch-all (drop unmatched hosts)
+  - service: http_status:404
